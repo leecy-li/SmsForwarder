@@ -52,12 +52,16 @@ class EmailSender(
     private val TAG: String = EmailSender::class.java.simpleName
 
     private val properties: Properties = Properties().apply {
+        // 调试模式:把完整的 SMTP 对话输出到 logcat,方便定位认证问题
+        put("mail.debug", "true")
         // 设置邮件服务器的主机名
         put("mail.smtp.host", host)
         // 设置邮件服务器的端口号
         put("mail.smtp.port", port)
         // 设置是否需要身份验证
         put("mail.smtp.auth", "true")
+        // 限定认证机制为 LOGIN/PLAIN,避免 jakarta.mail 自动选 XOAUTH2 导致 Gmail 报 555-5.5.5.2
+        put("mail.smtp.auth.mechanisms", "LOGIN PLAIN")
         // 设置是否启用 SSL 连接
         if (openSSL) {
             put("mail.smtp.ssl.enable", "true")
@@ -70,6 +74,8 @@ class EmailSender(
         // 设置是否启用 TLS 连接
         if (startTls) {
             put("mail.smtp.starttls.enable", "true")
+            // 强制要求 STARTTLS,而不只是"尝试"
+            put("mail.smtp.starttls.required", "true")
         }
     }
 
@@ -116,9 +122,25 @@ class EmailSender(
 
                 "OpenPGP" -> {
                     // 发送 PGP 邮件
+                    val pgpSession = Session.getInstance(properties, authenticator).apply {
+                        // 把 jakarta.mail 的 mail.debug 输出重定向到 Android Log,这样能在 logcat 看到完整 SMTP 对话
+                        setDebugOut(java.io.PrintStream(object : java.io.OutputStream() {
+                            private val buf = StringBuilder()
+                            override fun write(b: Int) {
+                                val ch = b.toChar()
+                                if (ch == '\n') {
+                                    Log.d("MailDebug", buf.toString())
+                                    buf.setLength(0)
+                                } else if (ch != '\r') {
+                                    buf.append(ch)
+                                }
+                            }
+                        }))
+                        debug = true
+                    }
                     val pgpEmail = PgpUtils(
                         properties = properties,
-                        session = Session.getInstance(properties, authenticator),
+                        session = pgpSession,
                         from = from,
                         fromAlias = fromAlias,
                         nickname = nickname,
